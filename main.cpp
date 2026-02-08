@@ -3,7 +3,10 @@
 #include <thread>
 #include <deque>
 #include <ncurses.h>
-
+#include <unordered_set>
+#include <string>
+#include <random>
+#include <iterator>
 
 enum class BoxState{
     Empty,
@@ -25,13 +28,26 @@ struct Box{
     int y;
 };
 
+template <typename Set>
+auto random_element(const Set& set){
+    if(set.empty()) 
+        throw std::runtime_error("empty set");
 
+    static std::mt19937 rng{ std::random_device{}() };
+    std::uniform_int_distribution<size_t> dist(0, set.size() - 1);
+
+    auto it = set.begin();
+    std::advance(it, dist(rng));
+
+    return *it;
+}
 
 class Game{
 private:
     int screenWidth, screenHeight;
     Box **screenInfo;
     std::deque<Box *> snake;
+    std::unordered_set<Box *> emptyBoxes;
     Box *apple;
     Direction currentDirection;
     int score;
@@ -68,13 +84,9 @@ private:
         return true;
     }
 
-    bool update(){
-        int input = getch();
+    Box* handleMovement(){
         Box *snakeHead = snake.at(0);
         Box *newHead;
-
-        if(!processInput(input))
-            return false;
 
         switch(currentDirection){
             case Direction::Up:
@@ -105,18 +117,59 @@ private:
                 break;
         }
 
+        return newHead;
+    }
+
+    void generateApple(){
+        apple = nullptr;
+        int i = 0;
+
+        if(!emptyBoxes.size())
+            return;
+
+        apple = random_element(emptyBoxes);
+
+        apple->state = BoxState::Apple;
+    }
+
+    bool update(){
+        int input = getch();
+        BoxState oldBoxState;
+        Box *newHead;
+
+        if(!processInput(input))
+            return false;
+
+        newHead = handleMovement();
+
+        oldBoxState = newHead->state;
         newHead->state = BoxState::Snake;
         newHead->life = score + 1;
 
+        emptyBoxes.erase(newHead);
         snake.push_front(newHead);
 
-        for(int i = 0; i < snake.size(); ++i){
-            --snake.at(i)->life;
+        if(oldBoxState == BoxState::Apple){
+            ++score;
 
-            if(snake.at(i)->life == 0)
-                snake.pop_back();
+            generateApple();
+        } else if(oldBoxState == BoxState::Snake){
+            std::this_thread::sleep_for(std::chrono::seconds(2));
+
+            return false;
+        } else {
+            for(int i = 0; i < snake.size(); ++i){
+                --snake.at(i)->life;
+            
+                if(snake.at(i)->life == 0){
+                    snake.at(i)->state = BoxState::Empty;
+                    emptyBoxes.insert(snake.at(i));
+
+                    snake.pop_back();
+                }
+            }
         }
-        
+
         return true;
     }
 
@@ -144,8 +197,10 @@ private:
             snakePart = snake.at(i);
             int printedCol = snakePart->x + 2;
             int printedRow = snakePart->y + 1;
-            mvprintw(snakePart->x + 2, printedRow, "o");
+            mvprintw(printedCol, printedRow, "o");
         }
+
+        mvprintw(apple->x + 2, apple->y + 1, "A");
     }
 
     void gameLoop(){
@@ -173,6 +228,7 @@ public:
         screenInfo(new Box*[screenWidth]), 
         apple(nullptr),
         snake(), 
+        emptyBoxes(),
         currentDirection(Direction::Right),
         score(0) 
     {
@@ -182,18 +238,23 @@ public:
 
             for(int j = 0; j < screenHeight; ++j){
                 screenInfo[i][j] = Box{ 
-                    BoxState::Apple, 
+                    BoxState::Empty, 
                     0,
                     j,
                     i
                 };
+
+                if(!(i == screenWidth / 2 && j == screenHeight / 2))
+                    emptyBoxes.insert(&screenInfo[i][j]);
             }
         }
 
         Box *startSnake = &screenInfo[screenWidth / 2][screenHeight / 2];
-        startSnake->state = BoxState::Snake;
+        startSnake->state = BoxState::Empty;
         startSnake->life = 1;
         snake.push_front(startSnake);
+
+        generateApple();
     }
 
     Game(int screenWidth, int screenHeight)
@@ -201,6 +262,7 @@ public:
         screenHeight(screenHeight), 
         screenInfo(new Box*[screenWidth]), 
         snake(), 
+        emptyBoxes(),
         apple(nullptr),
         currentDirection(Direction::Right),
         score(0)
@@ -220,8 +282,10 @@ public:
         }
 
         Box *startSnake = &screenInfo[screenWidth / 2][screenHeight / 2];
-        startSnake->state = BoxState::Snake;
+        startSnake->state = BoxState::Empty;
         snake.push_front(startSnake);
+
+        generateApple();
     }
 
     ~Game(){
